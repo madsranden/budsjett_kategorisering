@@ -1,0 +1,289 @@
+---
+title: "Budsjett for familien"
+format:
+    dashboard:
+        theme: sketchy
+        orientation: columns
+server: shiny
+knitr:
+    opts_chunk:
+        # ragg (ikke cairo) tegner figurene: bare systemfonts-baserte enheter
+        # ser fonten ggsketch registrerer med base_family = "auto"
+        dev: "ragg_png"
+---
+
+
+```{r}
+#| context: setup
+# context: setup kjøres både ved rendring og når shiny-serveren starter,
+# så pakkene er tilgjengelige begge steder
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(plotly)
+library(wesanderson)
+library(reactable)
+library(openxlsx)
+library(shiny)
+library(bslib)
+library(ggsketch)
+library(ragg)
+
+#Setter theme()
+hvit <- element_rect(fill = "white", colour = NA)
+
+theme_set(
+  theme_sketch(
+  base_size = 16,
+  base_family = "auto",
+  rough_frame = TRUE
+  ) +
+  theme(
+    strip.background = element_blank(),
+    panel.background = hvit,
+    legend.background = hvit,
+    plot.background = hvit,
+    legend.key = hvit
+  )
+)
+
+#Laster funksjoner
+source("R/funksjoner_til_dashbord.R")
+
+# Navn og inntekter: konfig.yml (gitignored) eller konfig_eksempel.yml
+konfig <- les_konfig()
+person_a <- konfig$personer$a
+person_b <- konfig$personer$b
+
+# Setter vekting til vektet snitt. Satt til 3 nå.
+# Kan vurdere høyere når flere observasjoner kommer til. 
+halveringstid <- 3 #verdier for et tre måneder siden teller halvparten av nyeste
+alpha_ewma <- 1 - 0.5^(1 / halveringstid)
+
+#Leser data
+df_med_pred <- read.xlsx(
+  "data/predikert/df_med_pred.xlsx",
+  detectDates = TRUE
+) |>
+    dplyr::filter(utfort_dato < floor_date(Sys.Date(), unit = "months")) |> # Bare fulle måneder (kalenderen avgjør, ikke siste bokførte dato)
+    dplyr::filter(!(Belop_ut_reelle_kr > 10000 & .pred_class == "sparing"))
+```
+
+# Figurer
+## Column {.tabset}
+```{r}
+#| title: Kostnad over tid
+
+color_wes = wes_palette("GrandBudapest1")[1]
+color_emwa = wes_palette("GrandBudapest1")[2]
+
+p <- df_med_pred %>%
+  group_by(maaned_start) %>%
+  summarise(kostnad_reelle = sum(Belop_ut_reelle_kr)) %>%
+  arrange(maaned_start) |> 
+  mutate(ewma= ewma(kostnad_reelle, alpha = alpha_ewma)) |> 
+  ggplot(aes(maaned_start, kostnad_reelle)) +
+  geom_sketch_line(linewidth = 1, aes(color="Månedlig kostnad")) +
+  geom_sketch_point(size = 1.5, aes(color="Månedlig kostnad")) +
+  geom_sketch_line(linetype = "dashed", linewidth=1, aes(y=ewma, color="Vektet snitt (EMWA)")) +
+  scale_color_manual(name = NULL, values = c(color_wes, color_emwa)) +
+  xlab("Måned") +
+  ylab("Månedlige kostnader (reelle kroner)") +
+  theme(legend.position = "bottom")
+
+p
+```
+
+```{r}
+#| title: Brutt ned på kategori
+
+p <- df_med_pred |>
+  group_by(.pred_class, maaned_start) |>
+  summarise(kostnad = sum(Belop_ut_reelle_kr, na.rm = T)) |>
+  ggplot(aes(maaned_start, kostnad, color=.pred_class, fill=.pred_class)) +
+  geom_sketch_line() +
+  geom_sketch_point(roughness = 0.5) +
+  facet_wrap(~.pred_class, scales="free_y") +
+  scale_color_manual(values = 
+  wesanderson::wes_palette(9, name="GrandBudapest1", type="continuous")) +
+  scale_fill_manual(values = 
+  wesanderson::wes_palette(9, name="GrandBudapest1", type="continuous")) +
+  theme(legend.position = "none")
+
+p
+```
+
+## Column {.tabset}
+
+```{r}
+#| title: Variasjon i kostnad
+figur <- df_med_pred |>
+  group_by(maaned_start) |>
+  summarise(kostnad = sum(Belop_ut_reelle_kr, na.rm = T))
+
+mean <- mean(figur$kostnad)
+median <- median(figur$kostnad)
+
+color_mean = wes_palette("GrandBudapest1")[2]
+color_median = wes_palette("GrandBudapest1")[3]
+
+p <- ggplot(figur, aes(x=kostnad)) +
+  geom_sketch_density(fill = color_wes, color=color_wes, alpha=0.8) +
+  geom_vline(aes(xintercept=mean(kostnad)), color=color_mean, linetype="dashed") +
+  geom_vline(aes(xintercept=median(kostnad)), color=color_median, linetype="dashed") +
+  ggplot2::annotate("text", x=(mean+5000), label=paste("Snitt:", round(mean,-2), "\n kroner"), y=0.000005, color=color_mean, size=5) +
+  ggplot2::annotate("text", x=(median-5000), label=paste("Median:", round(median,-2), "\n kroner") , y=0.000005, color=color_median, size=5) +
+  xlab("Månedlige kostnader (reelle kroner)") +
+  ylab("")
+
+p
+```
+
+```{r}
+#| title: Brutt ned på kategori
+#| 
+p <- df_med_pred |>
+  group_by(.pred_class, maaned_start) |>
+  summarise(kostnad = sum(Belop_ut_reelle_kr, na.rm = T)) |>
+  ggplot(aes(x=kostnad, fill=.pred_class, color=.pred_class)) +
+  geom_sketch_density(alpha=0.5) +
+  xlab("") +
+  ylab("") +
+  facet_wrap(~.pred_class, scales="free") +
+  scale_fill_manual(values = 
+  wesanderson::wes_palette(9, name="GrandBudapest1", type="continuous")) +
+  scale_color_manual(values = 
+  wesanderson::wes_palette(9, name="GrandBudapest1", type="continuous")) +
+  theme(legend.position = "none")   # <- sikkerhetsnett
+
+p
+
+#ggplotly(p)
+```
+# Tabell {orientation="columns"}
+
+## Tabell {width=60%}
+
+```{r}
+#| title: Søkbar tabell over alle utgifter
+
+df_med_pred |> 
+    select(beskrivelse, Belop_ut_reelle_kr, utfort_dato, .pred_class) |>
+    mutate(
+      Belop_ut_reelle_kr = round(Belop_ut_reelle_kr, 0)) |> 
+    reactable::reactable(
+    searchable = TRUE,     # gir søkefelt
+    sortable = TRUE,       # gjør kolonner sortbare
+    filterable = TRUE,     # kolonne-filter
+    pagination = TRUE,     # paginering
+    defaultPageSize = 25,
+    columns = list(
+        beskrivelse = colDef(name = "Beskrivelse"),
+        Belop_ut_reelle_kr = colDef(name = "Beløp (reelle kr)"),
+        utfort_dato  = colDef(name = "Dato"),
+        .pred_class = colDef(name = "Kategori")
+  )
+    )
+```
+
+
+## Verdiboks {width=30%}
+
+```{r} 
+#| title: Fyll inn familiens inntekter
+numericInput(
+  inputId = "lonn_a",
+  label = paste("Lønn etter skatt –", person_a$navn),
+  value = person_a$lonn
+)
+
+numericInput(
+  inputId = "lonn_b",
+  label = paste("Lønn etter skatt –", person_b$navn),
+  value = person_b$lonn
+)
+
+numericInput(
+  inputId = "barnetrygd",
+  label = "Barnetrygd",
+  value = konfig$barnetrygd$belop
+)
+```
+
+
+```{r}
+
+value_box(
+  title = "Totale inntekter",
+  value = textOutput("total_inntekt"),
+  theme = "success"
+)
+
+value_box(
+  title = "Totale utgifter",
+  value = textOutput("total_utgift"),
+  theme = "danger"
+)
+
+value_box(
+  title = paste("Andel til felles –", person_a$navn),
+  value = textOutput("andel_a"),
+  theme = "info"
+)
+
+value_box(
+  title = paste("Andel til felles –", person_b$navn),
+  value = textOutput("andel_b"),
+  theme = "warning"
+)
+
+```
+
+```{r}
+#| context: server
+
+fordeling <- reactive({
+  # Barnetrygden legges til inntekten til den som er mottaker i konfig
+  mottaker <- konfig$barnetrygd$mottaker
+  inntekt_a <- input$lonn_a + if (mottaker == "a") input$barnetrygd else 0
+  inntekt_b <- input$lonn_b + if (mottaker == "b") input$barnetrygd else 0
+
+#Deskriptive tall
+  estimert_utgift <- df_med_pred |>
+  group_by(maaned_start) |>
+  summarise(kostnad = sum(Belop_ut_reelle_kr, na.rm = T)) |> 
+  arrange(maaned_start) |> 
+  mutate(ewma = ewma(kostnad, alpha = alpha_ewma)) |> 
+  pull(ewma) |> 
+  tail(1)
+
+  total_inntekt <- inntekt_a + inntekt_b
+  total_utgift <- estimert_utgift
+  overskudd <- total_inntekt - total_utgift
+  andel_a <- round(inntekt_a - overskudd/2, -2)
+  andel_b <- round(inntekt_b - overskudd/2, -2)
+
+  list(total_utgift=round(total_utgift, -2),
+  total_inntekt=round(total_inntekt, -2),
+  andel_a=andel_a,
+  andel_b=andel_b)
+}
+)
+
+output$total_inntekt <- renderText({
+  paste(format(fordeling()$total_inntekt, big.mark=" "), "kroner")
+})
+
+output$total_utgift <- renderText({
+  paste(format(fordeling()$total_utgift, big.mark=" "), "kroner")
+})
+
+output$andel_a <- renderText({
+  paste(format(fordeling()$andel_a, big.mark=" "), "kroner")
+})
+
+output$andel_b <- renderText({
+  paste(format(fordeling()$andel_b, big.mark=" "), "kroner")
+})
+
+```

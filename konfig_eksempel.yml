@@ -1,0 +1,20 @@
+# Eksempelkonfigurasjon for dashbordet (budsjettdash.qmd).
+#
+# Kopier til konfig.yml og fyll inn egne verdier:
+#   cp konfig_eksempel.yml konfig.yml
+# konfig.yml er gitignored, så ekte inntekter havner aldri i git.
+# Finnes ikke konfig.yml, bruker dashbordet denne fila (med en melding).
+#
+# Tallene under er oppdiktede.
+
+personer:
+  a:
+    navn: "Mads"
+    lonn: 40000     # månedslønn etter skatt
+  b:
+    navn: "Else"
+    lonn: 40000
+
+barnetrygd:
+  belop: 2000
+  mottaker: a       # a eller b: hvem barnetrygden regnes som inntekt for

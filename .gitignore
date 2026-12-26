@@ -1,0 +1,15 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj
+*.xlsx
+*.rds
+*csv
+*html
+budsjettdash_files/
+.ipynb_checkpoints/
+_mall_cache/
+ssb_test.sh
+# Privat konfigurasjon (inntekter m.m.) — mal: konfig_eksempel.yml
+konfig.yml
